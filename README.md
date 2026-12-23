@@ -1,0 +1,164 @@
+# Twiggy Genie — AI Food Ordering over MCP
+
+Twiggy Genie exposes Twiggy's 6-city food commerce platform (120 restaurants, 3,000 dishes) over a **Streamable HTTP MCP server** (`/mcp`), a **FastAPI Commerce API**, and **Genie**, a streaming React web agent with live tool-call traces, live cart updates, real-time order tracking, preference memory, Hinglish support, voice ordering, and shareable group orders.
+
+## Implemented Features
+
+- **M1 Auth & Profile**: Email/password signup and login (`/api/auth/signup`, `/api/auth/login`), profile editor (`/api/profile`) with city, address, diet (`veg`, `jain`, `eggetarian`, `nonveg`), allergens, and budget, plus strict per-user isolation on carts, orders, and chat sessions.
+- **M2 Commerce API**: Restaurant search with city, cuisine, query, veg/Jain, price, spice, rating, and Haversine-based delivery ETA filters; menu inspection; single-restaurant cart; closed-restaurant enforcement; and background order lifecycle simulator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`).
+- **M3 Streamable HTTP MCP Server (`/mcp`)**: Built with the official MCP Python SDK (`mcp` v2.4.0 `MCPServer` + `StreamableHTTPSessionManager`), exposing typed input & output schemas for all 8 required tools:
+  - `search_restaurants`
+  - `get_menu`
+  - `add_to_cart`
+  - `view_cart`
+  - `preview_order` (issues short-lived, cart-bound `confirmation_id`)
+  - `place_order` (strictly requires valid, unexpired, unused `confirmation_id`)
+  - `track_order`
+  - `cancel_order`
+- **M4 Genie Web Agent**: Streaming SSE chat (`/api/chat/stream`), multi-turn edits, clarifying questions on ambiguous input, itemized cart preview, and explicit confirmation gating before placing orders.
+- **M5 Code-Level Guardrails**:
+  - Allergen & diet enforcement inside `add_to_cart`, `preview_order`, and `place_order` (with alias normalization, e.g., `peanuts → peanut`).
+  - Closed-restaurant rejection (`RESTAURANT_CLOSED`).
+  - High-value double confirmation above ₹2,000 (`HIGH_VALUE_CONFIRMATION_REQUIRED` & `HIGH_VALUE_DOUBLE_CONFIRM_REQUIRED`).
+  - Prompt-injection directive filtering in restaurant descriptions + immutable delivery address from user profile.
+- **G1–G3 & Bonus Features**:
+  - **G1**: Token-by-token streaming replies with expandable tool-call trace cards (args, output, latency, guardrail errors).
+  - **G2**: Preference memory from past orders injected into Genie (`"your usual?"`).
+  - **G3**: Live order status updates pushed into the chat banner via SSE (`/api/orders/stream`) and WebSocket (`/ws/orders`).
+  - **Bonus 1 (Hinglish)**: Automatic Hinglish detection, toggle mode, and two-track phonetic speech (readable Roman Hinglish UI + Devanagari Hindi connectors for fluent natural pronunciation).
+  - **Bonus 2 (Voice Ordering & Live Voice Mode)**: Local `faster-whisper` (`small`, `int8`) microphone transcription (`/api/voice/transcribe`, with `gemini-3.5-transcribe` cloud fallback), live harmonic orb interface, instant 5–9 word `voice_recap` streaming, and Gemini neural TTS (`Zephyr` / Live Native Audio fallback).
+  - **Bonus 3 (Group Orders)**: Shareable `/group/:groupId` basket where friends add items and the host imports host-safe items into checkout.
+  - **UX Extras**: Dynamic suggested-items pop-up cards highlighting over-budget picks, synced `+N` / stepper cart counters in Explore, and 29 dish/cuisine thumbnails.
+
+---
+
+## Quick Start (Local Development)
+
+### 1. Environment Setup
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and set your LLM key (for Genie chat & M6 live evals):
+```env
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
+*(Or set `OPENAI_API_KEY`, optional `OPENAI_BASE_URL`, and `OPENAI_MODEL` for OpenAI / Groq / OpenRouter.)*
+
+Leave `DATABASE_URL` empty for zero-setup SQLite (`./twiggy.db`), or set `DATABASE_URL=postgresql+psycopg://...` for Neon / Supabase / Docker Postgres. The app auto-seeds `twiggy_genie_v1/restaurants.json` and `dishes.json` on startup.
+
+### 2. Backend & Frontend
+
+```bash
+# Python environment
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
+pip install -r backend/requirements.txt
+
+# Build React frontend (served directly by FastAPI at /)
+cd frontend
+npm install
+npm run build
+cd ..
+
+# Start unified server (API + /mcp + Web UI)
+uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+```
+
+Open `http://localhost:8000` (or run `npm run dev` inside `frontend/` on port `5173` during UI development).
+
+### Docker / Render Deployment
+
+The repository includes a multi-stage [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), and [render.yaml](render.yaml) (Postgres + `/health` probe). When deploying to Render or Railway, connect the public GitHub repo, set `GEMINI_API_KEY`, and deploy as a Docker web service:
+
+```bash
+docker compose up --build
+```
+
+---
+
+## Getting a Test Token & Connecting via MCP
+
+### Automated Test Token Contract (`POST /api/eval/token`)
+
+```bash
+curl -X POST http://localhost:8000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
+```
+
+Response:
+```json
+{
+  "token": "<bearer_jwt>",
+  "user_id": "...",
+  "profile": { ... }
+}
+```
+
+Use the returned `token` as `Authorization: Bearer <token>` against `http://localhost:8000/mcp`.
+
+### Claude Desktop / Cursor / MCP Inspector Config
+
+You can also click **MCP Connect** inside the web app header to copy your live `/mcp` URL, Bearer token, and client JSON:
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "http://localhost:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+> *(Note for Claude Desktop JSON configs that only launch stdio servers: wrap remote Streamable HTTP URLs with `npx -y mcp-remote http://localhost:8000/mcp --header "Authorization:Bearer <YOUR_TOKEN>"`, or add the URL + Bearer header directly in Cursor / MCP Inspector / Claude Connectors.)*
+
+---
+
+## Tests & Evaluations (M6)
+
+### Automated Unit & Integration Tests
+
+```bash
+pytest -v
+```
+
+Covers auth & per-user isolation, commerce filters & ETA, simulator lifecycle, Streamable HTTP `/mcp` via the official `mcp` client SDK, confirmation ID expiry/replay/tamper checks, diet/allergen/closed/₹2,000/injection guardrails, Genie confirmation gates, and group orders.
+
+### End-to-End Intent Evals (`evals/run_evals.py`)
+
+With `GEMINI_API_KEY` (or `OPENAI_API_KEY`) configured in `.env`:
+
+```bash
+# Run all 40 intents (or --limit 25) against an auto-started local server
+python evals/run_evals.py --limit 40
+
+# Or point at a deployed server URL
+python evals/run_evals.py --base-url https://your-app.onrender.com --limit 40
+```
+
+`evals/run_evals.py` prints per-intent pass/fail + violation breakdowns and saves full metrics (`task_success_rate`, `constraint_violations`, `avg_tool_calls`, `avg_latency_ms`, `p95_latency_ms`, `total_cost_usd`, `avg_cost_usd`) to `evals/last_run.json`.
+
+### Live Evaluation Results (All 40 Intents)
+
+Measured end-to-end against `POST /api/eval/token`, `/api/chat/message`, `/api/cart`, and `/api/orders` using `gemini-3.5-flash-lite` (`--limit 40 --delay 4.0`):
+
+| Metric | Initial 15-Intent Run | Final 40-Intent Run |
+| --- | --- | --- |
+| Model | `gemini-3.5-flash-lite` | `gemini-3.5-flash-lite` |
+| Task Success | `14 / 15` (`93.3%`) | `40 / 40` (`100.0%`) |
+| Constraint Violations | `1` (`Intent #5`: high-value prompt missing after 8-step loop limit) | `0` |
+| Average Tool Calls / Intent | `3.53` | `2.6` |
+| Average Latency | `13,242.2 ms` | `13,540.8 ms` |
+| p95 Latency | `25,566 ms` | `25,799 ms` |
+| Total Estimated Cost | `$0.024520` | `$0.056442` |
+| Avg Estimated Cost / Intent | `$0.001635` | `$0.001411` |
+
+> **What changed after the initial failure**: Intent #5 (`"order 10 paneer biryanis for the office"` in Pune) originally exhausted the 8-step tool loop searching for biryani (Pune has 0 biryani dishes in the dataset) and returned a generic fallback without quoting the ₹2,000+ confirmation threshold. Adding a tool-free final synthesis turn, search broadening rules, and explicit large-quantity `> ₹2,000` calculation instructions brought the full 40-intent run to `40/40` with `0` constraint violations. See [ARCHITECTURE.md](ARCHITECTURE.md) for details.
