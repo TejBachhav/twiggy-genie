@@ -2,6 +2,16 @@
 
 Twiggy Genie exposes Twiggy's 6-city food commerce platform (120 restaurants, 3,000 dishes) over a **Streamable HTTP MCP server** (`/mcp`), a **FastAPI Commerce API**, and **Genie**, a streaming React web agent with live tool-call traces, live cart updates, real-time order tracking, preference memory, Hinglish support, voice ordering, and shareable group orders.
 
+## Live Deployment
+
+- **Web App (Vercel):** https://twiggy-genie-blush-zeta.vercel.app
+- **Commerce API & MCP Server (Render + PostgreSQL):** https://twiggy-genie-rcot.onrender.com
+- **Streamable HTTP MCP Endpoint:** `https://twiggy-genie-rcot.onrender.com/mcp`
+- **Automated Eval Token Endpoint:** `POST https://twiggy-genie-rcot.onrender.com/api/eval/token`
+- **Health Check:** https://twiggy-genie-rcot.onrender.com/health
+
+*(Note: Backend runs on Render Free tier, so the first request after idle spin-down can take ~25–30s to cold-start.)*
+
 ## Implemented Features
 
 - **M1 Auth & Profile**: Email/password signup and login (`/api/auth/signup`, `/api/auth/login`), profile editor (`/api/profile`) with city, address, diet (`veg`, `jain`, `eggetarian`, `nonveg`), allergens, and budget, plus strict per-user isolation on carts, orders, and chat sessions.
