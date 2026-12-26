@@ -35,6 +35,7 @@ class Settings(BaseSettings):
 
     PORT: int = 8000
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:8000"
+    CORS_ORIGIN_REGEX: str = r"^https://.*\.vercel\.app$"
 
     @property
     def dataset_dir(self) -> Path:

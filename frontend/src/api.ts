@@ -13,6 +13,13 @@ import type {
 
 const TOKEN_KEY = "twiggy_genie_token";
 
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+
+export function apiUrl(path: string): string {
+  if (!path.startsWith("/")) return path;
+  return API_BASE_URL ? `${API_BASE_URL}${path}` : path;
+}
+
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -36,7 +43,7 @@ async function apiFetch<T>(path: string, init: RequestInit = {}, useAuth = true)
       headers.Authorization = `Bearer ${token}`;
     }
   }
-  const resp = await fetch(path, { ...init, headers });
+  const resp = await fetch(apiUrl(path), { ...init, headers });
   if (!resp.ok) {
     let errMsg = `HTTP ${resp.status}`;
     try {
@@ -185,7 +192,7 @@ export async function streamChatMessage(
   callbacks: StreamCallbacks,
 ): Promise<void> {
   const token = getStoredToken();
-  const resp = await fetch("/api/chat/stream", {
+  const resp = await fetch(apiUrl("/api/chat/stream"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -241,7 +248,7 @@ export function subscribeOrderStream(
   onSnapshot: (orders: OrderRecord[]) => void,
   onOrderUpdate: (order: OrderRecord) => void,
 ): () => void {
-  const es = new EventSource(`/api/orders/stream?token=${encodeURIComponent(token)}`);
+  const es = new EventSource(apiUrl(`/api/orders/stream?token=${encodeURIComponent(token)}`));
   es.addEventListener("snapshot", (evt) => {
     try {
       const parsed = JSON.parse((evt as MessageEvent).data);

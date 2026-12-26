@@ -1,4 +1,4 @@
-import { getStoredToken } from "./api";
+import { apiUrl, getStoredToken } from "./api";
 
 export type VoicePersona = "Aoede" | "Zephyr" | "Puck" | "Charon";
 
@@ -81,7 +81,7 @@ export async function speakWithHumanVoice(
   activeAbort = controller;
 
   try {
-    const resp = await fetch("/api/voice/tts", {
+    const resp = await fetch(apiUrl("/api/voice/tts"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -180,7 +180,7 @@ export async function transcribeVoiceAudio(blob: Blob, hinglish: boolean): Promi
   form.append("hinglish", String(hinglish));
 
   const token = getStoredToken();
-  const resp = await fetch("/api/voice/transcribe", {
+  const resp = await fetch(apiUrl("/api/voice/transcribe"), {
     method: "POST",
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: form,

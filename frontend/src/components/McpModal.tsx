@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Copy, Terminal, X } from "lucide-react";
+import { API_BASE_URL } from "../api";
 
 interface McpModalProps {
   token: string;
@@ -8,7 +9,7 @@ interface McpModalProps {
 
 export function McpModal({ token, onClose }: McpModalProps) {
   const [copied, setCopied] = useState<string | null>(null);
-  const origin = window.location.origin;
+  const origin = API_BASE_URL || window.location.origin;
   const mcpUrl = `${origin}/mcp`;
 
   const clientConfig = JSON.stringify(
