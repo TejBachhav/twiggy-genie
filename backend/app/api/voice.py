@@ -412,6 +412,8 @@ def _get_whisper_model():
 
 
 def warmup_whisper_model() -> None:
+    if not get_settings().ENABLE_LOCAL_WHISPER:
+        return
     try:
         _get_whisper_model()
     except Exception:
@@ -518,6 +520,16 @@ async def transcribe_voice(
     raw_bytes = await audio.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Empty audio upload.")
+
+    if not get_settings().ENABLE_LOCAL_WHISPER:
+        try:
+            return await _transcribe_with_gemini_fallback(
+                raw_bytes,
+                audio.content_type or "audio/webm",
+                hinglish=hinglish,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"Voice transcription unavailable: {exc}") from exc
 
     try:
         audio_arr = await asyncio.to_thread(_decode_audio_to_16k_mono, raw_bytes)

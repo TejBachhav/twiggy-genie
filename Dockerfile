@@ -10,6 +10,7 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    ENABLE_LOCAL_WHISPER=false \
     PORT=8000
 
 COPY backend/requirements.txt ./backend/requirements.txt

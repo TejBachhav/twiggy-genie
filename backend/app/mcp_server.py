@@ -27,7 +27,7 @@ from backend.app.mcp_schemas import (
 )
 from backend.app.services import commerce
 from backend.app.services.guardrails import GuardrailError
-from backend.app.services.simulator import order_event_bus
+from backend.app.services.simulator import advance_due_orders, order_event_bus
 
 main_event_loop: asyncio.AbstractEventLoop | None = None
 
@@ -238,6 +238,7 @@ def tool_place_order(
             )
         )
         order_event_bus.publish_threadsafe(main_event_loop, user.id, {"type": "order_status", "order": result})
+        order_event_bus.wake_threadsafe(main_event_loop)
         return OrderOutput(**result)
 
 
@@ -249,6 +250,7 @@ def tool_place_order(
 def tool_track_order(ctx: Context, order_id: Optional[str] = None) -> TrackOrderOutput:
     with SessionLocal() as db:
         user = _get_authenticated_user(ctx, db)
+        advance_due_orders(db)
         result = _run_tool_safe(lambda: commerce.track_order(db, user, order_id=order_id))
         return TrackOrderOutput(**result)
 
@@ -324,8 +326,10 @@ def execute_mcp_tool_direct(db: Session, user: User, tool_name: str, args: dict[
             notes=str(args.get("notes", "")),
         )
         order_event_bus.publish_threadsafe(main_event_loop, user.id, {"type": "order_status", "order": res})
+        order_event_bus.wake_threadsafe(main_event_loop)
         return OrderOutput(**res).model_dump()
     if tool_name == "track_order":
+        advance_due_orders(db)
         res = commerce.track_order(db, user, order_id=args.get("order_id"))
         return TrackOrderOutput(**res).model_dump()
     if tool_name == "cancel_order":

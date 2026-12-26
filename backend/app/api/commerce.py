@@ -20,7 +20,7 @@ from backend.app.schemas import (
 )
 from backend.app.services import commerce, group_orders
 from backend.app.services.guardrails import GuardrailError
-from backend.app.services.simulator import format_sse_event, order_event_bus
+from backend.app.services.simulator import advance_due_orders, format_sse_event, order_event_bus
 
 router = APIRouter(tags=["commerce"])
 
@@ -174,6 +174,7 @@ async def create_user_order(
             notes=payload.notes,
         )
         await order_event_bus.publish(user.id, {"type": "order_status", "order": order})
+        order_event_bus.wake_simulator()
         return order
     except GuardrailError as exc:
         _raise_guardrail_http(exc)
@@ -206,12 +207,14 @@ async def stream_orders_sse(user: User = Depends(get_current_user)):
 
 @router.get("/api/orders")
 def list_user_orders(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    advance_due_orders(db)
     return commerce.track_order(db, user)
 
 
 @router.get("/api/orders/{order_id}")
 def get_user_order(order_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     try:
+        advance_due_orders(db)
         return commerce.track_order(db, user, order_id=order_id)
     except GuardrailError as exc:
         _raise_guardrail_http(exc)
@@ -222,6 +225,7 @@ async def cancel_user_order(order_id: str, user: User = Depends(get_current_user
     try:
         order = commerce.cancel_order(db, user, order_id=order_id)
         await order_event_bus.publish(user.id, {"type": "order_status", "order": order})
+        order_event_bus.wake_simulator()
         return order
     except GuardrailError as exc:
         _raise_guardrail_http(exc)

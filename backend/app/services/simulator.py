@@ -20,6 +20,18 @@ class OrderEventBus:
 
     def __init__(self) -> None:
         self._subscribers: Dict[str, Set[asyncio.Queue[dict[str, Any]]]] = defaultdict(set)
+        self._wake_event: asyncio.Event | None = None
+
+    def bind_wake_event(self, evt: asyncio.Event | None) -> None:
+        self._wake_event = evt
+
+    def wake_simulator(self) -> None:
+        if self._wake_event is not None:
+            self._wake_event.set()
+
+    def wake_threadsafe(self, loop: asyncio.AbstractEventLoop | None) -> None:
+        if loop and loop.is_running() and self._wake_event is not None:
+            loop.call_soon_threadsafe(self._wake_event.set)
 
     def subscribe(self, user_id: str) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
@@ -92,21 +104,46 @@ def advance_due_orders(db: Session) -> list[dict[str, Any]]:
 
 
 async def run_order_simulator_loop(stop_event: asyncio.Event) -> None:
-    while not stop_event.is_set():
-        try:
-            with SessionLocal() as db:
-                events = advance_due_orders(db)
-            for evt in events:
-                await order_event_bus.publish(
-                    evt["user_id"],
-                    {"type": "order_status", "order": evt["order"]},
+    wake_event = asyncio.Event()
+    order_event_bus.bind_wake_event(wake_event)
+    try:
+        while not stop_event.is_set():
+            has_active = False
+            try:
+                with SessionLocal() as db:
+                    events = advance_due_orders(db)
+                    has_active = (
+                        db.scalar(
+                            select(Order.id)
+                            .where(Order.status.in_(["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"]))
+                            .limit(1)
+                        )
+                        is not None
+                    )
+                for evt in events:
+                    await order_event_bus.publish(
+                        evt["user_id"],
+                        {"type": "order_status", "order": evt["order"]},
+                    )
+            except Exception:
+                pass
+
+            wake_event.clear()
+            wait_s = 1.5 if has_active else 30.0
+            stop_task = asyncio.create_task(stop_event.wait())
+            wake_task = asyncio.create_task(wake_event.wait())
+            try:
+                await asyncio.wait(
+                    {stop_task, wake_task},
+                    timeout=wait_s,
+                    return_when=asyncio.FIRST_COMPLETED,
                 )
-        except Exception:
-            pass
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=1.5)
-        except asyncio.TimeoutError:
-            continue
+            finally:
+                for t in (stop_task, wake_task):
+                    if not t.done():
+                        t.cancel()
+    finally:
+        order_event_bus.bind_wake_event(None)
 
 
 def format_sse_event(event_name: str, data: dict[str, Any]) -> str:

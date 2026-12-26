@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     ORDER_SIMULATOR_INTERVAL_SECONDS: int = 8
     CONFIRMATION_TTL_SECONDS: int = 300
     HIGH_VALUE_THRESHOLD: int = 2000
+    ENABLE_LOCAL_WHISPER: bool = True
 
     PORT: int = 8000
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:8000"
