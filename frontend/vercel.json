@@ -2,6 +2,22 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://twiggy-genie-rcot.onrender.com/api/:path*"
+    },
+    {
+      "source": "/mcp",
+      "destination": "https://twiggy-genie-rcot.onrender.com/mcp"
+    },
+    {
+      "source": "/mcp/:path*",
+      "destination": "https://twiggy-genie-rcot.onrender.com/mcp/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "https://twiggy-genie-rcot.onrender.com/health"
+    },
+    {
       "source": "/((?!assets/|images/).*)",
       "destination": "/index.html"
     }

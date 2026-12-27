@@ -6,11 +6,24 @@ Twiggy Genie exposes Twiggy's 6-city food commerce platform (120 restaurants, 3,
 
 - **Web App (Vercel):** https://twiggy-genie-blush-zeta.vercel.app
 - **Commerce API & MCP Server (Render + PostgreSQL):** https://twiggy-genie-rcot.onrender.com
-- **Streamable HTTP MCP Endpoint:** `https://twiggy-genie-rcot.onrender.com/mcp`
-- **Automated Eval Token Endpoint:** `POST https://twiggy-genie-rcot.onrender.com/api/eval/token`
+- **Streamable HTTP MCP Endpoints:** `https://twiggy-genie-rcot.onrender.com/mcp` (direct) and `https://twiggy-genie-blush-zeta.vercel.app/mcp` (rewritten proxy)
+- **Automated Eval Token Endpoints:** `POST https://twiggy-genie-rcot.onrender.com/api/eval/token` or `POST https://twiggy-genie-blush-zeta.vercel.app/api/eval/token`
 - **Health Check:** https://twiggy-genie-rcot.onrender.com/health
 
 *(Note: Backend runs on Render Free tier, so the first request after idle spin-down can take ~25–30s to cold-start.)*
+
+## Feature Status
+
+| Area | Requirement | Status |
+| --- | --- | --- |
+| **M1** | Auth, profile (city, address, diet, allergens, budget), strict per-user isolation | Implemented & verified |
+| **M2** | Commerce search filters, distance ETA, single-kitchen cart, closed-kitchen check, order simulator | Implemented & verified |
+| **M3** | Streamable HTTP `/mcp` with all 8 typed tools & single-use DB `confirmation_id` | Implemented & verified |
+| **M4** | Genie conversational ordering, multi-turn edits, clarifying question, confirmation gate | Implemented & verified |
+| **M5** | Code-level guardrails (allergens, diet, ₹2,000 double confirm, prompt-injection stripping) | Implemented & verified |
+| **M6** | End-to-end 40-intent eval script (`evals/run_evals.py`) with 40/40 pass & 0 violations | Implemented & verified |
+| **G1–G3** | Streaming replies + visible tool trace, preference memory, SSE/WebSocket live order push | Implemented & verified |
+| **Bonus** | Hinglish ordering, voice STT/TTS + Gemini Live orb, shareable group orders (`/group/:id`) | Implemented & verified |
 
 ## Implemented Features
 
@@ -79,6 +92,17 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 
 Open `http://localhost:8000` (or run `npm run dev` inside `frontend/` on port `5173` during UI development).
+
+### Test Logins & Instant Demo Profiles
+
+No pre-seeded static password is needed to test the live app:
+
+1. **1-Click Demo Profiles (Recommended on `/`)**: Click **Launch →** on any of the three instant profile buttons on the auth screen (powered by `POST /api/eval/token`):
+   - **Bengaluru · Veg · Peanut-free** (`veg`, allergen `["peanut"]`, budget `₹500`, Indiranagar, Bengaluru)
+   - **Mumbai · Jain · ₹500 budget** (`jain`, allergens `[]`, budget `₹500`, Bandra West, Mumbai)
+   - **Chennai · Non-Veg · Shellfish-free** (`nonveg`, allergen `["shellfish"]`, budget `₹600`, Adyar, Chennai)
+2. **Create / Reuse a Persistent Account**: Switch to **Create Account** on the auth page (prefilled defaults: name `Aarav`, city `Bengaluru`, diet `veg`, allergen `peanut`, budget `500`, default password field `twiggy123` — enter any test email such as `demo@twiggy.in`) and use **Sign In** on return visits, or call `POST /api/auth/signup` and `POST /api/auth/login`.
+3. **Programmatic / Automated Eval Token**: Call `POST /api/eval/token` as shown below to provision an isolated user and JWT bearer token for REST and `/mcp`.
 
 ### Docker / Render Deployment
 
@@ -172,3 +196,17 @@ Measured end-to-end against `POST /api/eval/token`, `/api/chat/message`, `/api/c
 | Avg Estimated Cost / Intent | `$0.001635` | `$0.001411` |
 
 > **What changed after the initial failure**: Intent #5 (`"order 10 paneer biryanis for the office"` in Pune) originally exhausted the 8-step tool loop searching for biryani (Pune has 0 biryani dishes in the dataset) and returned a generic fallback without quoting the ₹2,000+ confirmation threshold. Adding a tool-free final synthesis turn, search broadening rules, and explicit large-quantity `> ₹2,000` calculation instructions brought the full 40-intent run to `40/40` with `0` constraint violations. See [ARCHITECTURE.md](ARCHITECTURE.md) for details.
+
+---
+
+## AI Usage Log
+
+### Runtime AI Models
+- **Genie Ordering Agent & Evals**: Google Gemini (`gemini-3.5-flash-lite`) via `google-genai` for multi-turn function calling, constraint verification, preference recall, and Hinglish responses (`$0.001411` avg/intent across all 40 intents).
+- **Voice Input (STT)**: `faster-whisper` (`small`, `int8`) locally when `ENABLE_LOCAL_WHISPER=true`, with remote Gemini transcription (`gemini-3.5-transcribe` -> `gemini-3.5-flash-lite`) when `ENABLE_LOCAL_WHISPER=false` in free-tier cloud containers.
+- **Voice Output (TTS)**: `gemini-3.8-flash-lite-tts` (with `gemini-2.5-flash-native-audio-latest` fallback) generating summarized conversational recaps and streaming audio (`AudioContext` + Live Voice orb).
+- **Telemetry**: Every chat response records tool-call count, wall-clock latency, model ID, and estimated token cost in `ChatMessage.tool_calls` metadata and `evals/last_run.json`.
+
+### Development AI Assistance
+- **Agentic Coding Workflow**: Used Google Antigravity (`Gemini` + MCP/terminal/browser tools) to scaffold the FastAPI commerce backend, official `mcp` v2.4.0 Streamable HTTP server, SQLAlchemy models, React + Vite UI, Hinglish/voice pipeline, 11-test pytest suite, 40-intent eval runner, and GitHub/Render/Vercel deployments.
+- **Human Decisions, Verification & Credentials**: Managed API keys locally in `.env` (excluded from Git via `.gitignore`), reviewed and steered UI/UX/voice-summary iterations, authorized GitHub/Render/Vercel account connections directly, and verified live builds and end-to-end tool execution.

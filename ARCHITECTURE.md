@@ -64,7 +64,35 @@ Genie separates **read/safe preparation** from **irreversible actions**:
 
 ### 4. Delivery ETA & Order Simulator
 - **ETA**: `prep_minutes + max(4, round(haversine_km(rest, user) * 1.2 * 2.1))`
-- **Simulator**: Background asyncio task ticks every ~1.5s checking `Order.next_transition_at`, advancing `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` and pushing real-time events over `OrderEventBus` to SSE (`/api/orders/stream`) and WebSocket (`/ws/orders`) clients.
+- **Simulator**: Background asyncio task (`run_order_simulator_loop`) ticks every `1.5s` while active orders exist and sleeps up to `30.0s` (woken immediately via `OrderEventBus` on `place_order`) when idle, advancing `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` and pushing real-time events to SSE (`/api/orders/stream`) and WebSocket (`/ws/orders`) clients (plus lazy `advance_due_orders` catch-up on reads).
+
+## Data Model
+
+All state is persisted via SQLAlchemy 2.0 (`backend/app/db/models.py`) in 10 normalized tables:
+
+- **`users`**: `id`, `email` (unique), `name`, `password_hash`, `city`, `address`, `lat`, `lng`, `diet` (`veg | jain | eggetarian | nonveg`), `allergens` (JSON), `budget`, `is_eval_user`.
+- **`restaurants`**: Seeded `R001–R120` with `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band`.
+- **`dishes`**: Seeded `D0001–D3000` linked to `restaurants.id` (`CASCADE`), with `veg_type`, `jain_friendly`, `spice_level`, `allergens` (JSON), `price`, `prep_minutes`, `rating`.
+- **`cart_items`**: Per-user (`user_id` FK, `UniqueConstraint("user_id", "dish_id", name="uq_cart_user_dish")`) enforcing single-restaurant carts (`restaurant_id`, `quantity`).
+- **`order_confirmations`**: Server-issued single-use preview tokens (`id`, `user_id`, `restaurant_id`, `cart_snapshot`, `cart_hash`, `total_amount`, `eta_minutes`, `requires_high_value_confirm`, `expires_at`, `used_at`).
+- **`orders`**: Per-user immutable snapshots (`id`, `user_id`, `restaurant_id`, `status`, `items`, `total_amount`, `delivery_address` copied from `users`, `eta_minutes`, `confirmation_id`, `status_history`, `next_transition_at`).
+- **`chat_sessions` & `chat_messages`**: Per-user Genie threads tracking `pending_confirmation_id`, `high_value_warned_conf_id`, message `role`/`content`, and `tool_calls` JSON traces.
+- **`group_orders` & `group_order_items`**: Shareable `/group/:groupId` baskets owned by `host_user_id`, collecting friend item picks before host-safe import into `cart_items`.
+
+## Architecture Trade-offs
+
+1. **Server-Side `OrderConfirmation` vs. Prompt-Only Confirmation**
+   - *Choice*: Persist a cart-hashed, TTL-bound `OrderConfirmation` row in Postgres/SQLite before allowing `place_order`.
+   - *Trade-off*: Adds one mandatory `preview_order` round-trip (~30–60 ms) to every checkout, in exchange for making prompt-injected or skipped-preview orders mathematically impossible regardless of LLM compliance.
+2. **Split Hosting (Vercel CDN Frontend + Render Docker Backend) vs. Pure Serverless**
+   - *Choice*: Host Vite static assets on Vercel (with `/api/*` and `/mcp` rewrites + direct `VITE_API_BASE_URL` calls) and the FastAPI + stateful `StreamableHTTPSessionManager` (`/mcp`) + WebSocket/SSE `OrderEventBus` backend in a single Render Docker container.
+   - *Trade-off*: Avoids Vercel serverless timeout/stateless disconnects for MCP sessions and SSE order streams, at the expense of a ~25–30s Render Free tier cold start after idle sleep and explicit CORS configuration (`CORS_ORIGIN_REGEX`).
+3. **Cloud Voice Fallback (`ENABLE_LOCAL_WHISPER=false`) vs. Always-On Local Whisper**
+   - *Choice*: Lazy-import `faster-whisper`, `av`, and `numpy` only when `ENABLE_LOCAL_WHISPER=true`; set `ENABLE_LOCAL_WHISPER=false` in Docker/Render to route STT directly to `gemini-3.5-transcribe` -> `gemini-3.5-flash-lite`.
+   - *Trade-off*: Trades local offline STT in cloud deploys for staying comfortably inside free-tier container RAM limits without multi-hundred-MB `torch`/`faster-whisper` wheels.
+4. **External PostgreSQL vs. Zero-Setup SQLite**
+   - *Choice*: SQLAlchemy URL detection supports `sqlite:///twiggy.db` locally with WAL mode and switches cleanly to `postgresql+psycopg://` (`pool_pre_ping=True`) when `DATABASE_URL` is configured.
+   - *Trade-off*: Zero-friction local setup vs. cloud durability (note: Render Free Postgres expires after 30 days, so swapping `DATABASE_URL` to a permanent free Neon/Supabase Postgres URL is recommended for multi-month uptime).
 
 ### 5. Eval Failure Analysis & Fix (`Intent #5`)
 - **Failure observed**: On the initial 15-intent run with `gemini-3.5-flash-lite`, Intent #5 (`"order 10 paneer biryanis for the office"` in Pune, budget `₹400`) failed with `missing_high_value_reconfirmation_prompt`. Because Pune has zero biryani dishes in `twiggy_genie_v1/dishes.json`, the agent spent all 8 tool iterations hunting across menus and hit the loop exit without producing a final summary or flagging the `> ₹2,000` confirmation threshold.
